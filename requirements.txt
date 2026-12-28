@@ -1,25 +1,25 @@
-# Libraries OncoTrack needs. Install them all with:
+# Libraries the OncoTrack dashboard needs (Python 3.12). Install them all with:
 #   pip install -r requirements.txt
-# We add a new line each time a phase needs a new library.
+# The versions are fixed, because a saved model must be opened with the version that saved it.
 
-# Phase 1: open and view scans
-nibabel
-numpy
-matplotlib
+# Open scans, slices and pictures
+nibabel==5.5.0
+numpy==2.5.5
+scipy==1.18.1
+scikit-image==0.26.0
+pillow==13.0.0
+matplotlib==3.11.2
 
-# Phase 2: resize slices and save them as pictures
-scikit-image
-pillow
+# U-Net (Keras comes inside TensorFlow). Linux servers get the smaller CPU-only version
+tensorflow-cpu==2.22.1; sys_platform == "linux"
+tensorflow==2.22.1; sys_platform != "linux"
+keras==3.16.0
 
-# Phase 3: build and train the U-Net (Keras comes inside TensorFlow)
-tensorflow
+# False alarm filter and tables
+pandas==3.1.2
+scikit-learn==1.10.0
+joblib==1.6.0
 
-# Phase 5: false alarm checker (tables + 3 ML models)
-pandas
-scikit-learn
-xgboost
-joblib
-
-# Phase 8: dashboard
-streamlit
-plotly
+# Dashboard
+streamlit==1.69.0
+plotly==7.3.0

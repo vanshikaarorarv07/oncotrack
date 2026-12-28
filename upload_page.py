@@ -6,12 +6,14 @@
 # There is no expert mask for an uploaded scan, so the result cannot be checked here.
 
 import hashlib
+import os
 import numpy as np
 import streamlit as st
 from skimage.segmentation import find_boundaries
 
 from analyse_upload import BadScan, analyse, load_models, settings, change_call
 from brain3d import meshes_from_volume, brain_figure, tumour_meshes
+from paths import DEMO, sample_scans
 from report import build_report
 from review import (review_table, close_up_card, confidence_note, removed_tumours, reviewed_volume,
                     reviewed_mask, is_checked)
@@ -19,6 +21,16 @@ from review import (review_table, close_up_card, confidence_note, removed_tumour
 OURS_RGB = [251, 146, 60]
 CALL_COLOURS = {"grew": "red", "new": "red", "shrank": "green", "gone": "green",
                 "unclear": "orange", "none": "gray"}
+
+
+class SampleScan:
+    # A sample file that behaves like an uploaded file
+    def __init__(self, path):
+        self.name, self.path = os.path.basename(path), path
+
+    def getvalue(self):
+        with open(self.path, "rb") as file:
+            return file.read()
 
 
 @st.cache_resource(show_spinner="Loading the models...")
@@ -66,8 +78,21 @@ with st.card("Analyse a new MRI scan",
                                  key="upload_2")
     st.caption(":material/lock: The files are never written to disk. They stay in this app's memory until it is closed.")
 
+    if DEMO:
+        st.caption(":material/warning: This is a public website. Do not upload private medical scans.")
+    samples = sample_scans()
+    sample = st.pills("No scan? Try a sample", list(samples), key="sample",
+                      help="Used only when no file is uploaded above. Press it again to remove it.")
+
+if first is None and second is None and sample:
+    files = [SampleScan(path) for path in samples[sample]]
+    first, second = files[0], files[1] if len(files) > 1 else None
+    if "eal test" not in sample:
+        st.info("This sample is drawn by a program, not a real patient. The model that analyses it is the real one.",
+                icon=":material/science:")
+
 if first is None:
-    st.info("Upload a scan to start. Analysing takes about a minute on a laptop.", icon=":material/upload_file:")
+    st.info("Upload a scan or pick a sample to start. Analysing takes about a minute on a laptop.", icon=":material/upload_file:")
     st.stop()
 
 

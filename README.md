@@ -22,12 +22,14 @@ flowchart LR
 - **Doctor review:** untick a wrong spot and the count, volume, 3D view and result update.
 - **Confidence:** each tumour is High, Medium or Low, checked against the expert on test patients.
 - **New scans:** upload one or two T1-contrast MRI files (NIfTI, skull already removed). CT is refused.
+  No scan? Pick a sample.
 
 ## Data
 
 [UCSD-BMETS-Longitudinal](https://www.cancerimagingarchive.net/) from The Cancer Imaging Archive (CC BY 4.0).
 I used 45 patients and 152 scans, split **by patient**: 31 train, 7 validation, 7 test.
-All settings were chosen on validation patients. No scans, scan pictures or model weights are in this repo.
+All settings were chosen on validation patients. No patient scans or scan pictures are in this repo.
+The `demo/` folder holds **made-up** brains drawn by `make_demo.py`, so the app also works online.
 
 ## Results on 7 unseen test patients (20 scans, 314 tumours)
 
@@ -59,10 +61,19 @@ The false-alarm filter removes 88.5% of false alarms, but keeps only 42.5% of th
 - **The filter's raw score was too confident,** so I corrected it on validation patients before showing it.
 - **7 test patients is a small test.** These numbers could move a lot on other hospitals' scans.
 
-## Run it
+## Try the app
+
+Uses the made-up patients and the real trained model (Python 3.12).
 
 ```bash
 pip install -r requirements.txt
+streamlit run app.py
+```
+
+## Repeat the study
+
+```bash
+pip install -r requirements-train.txt
 python split_data.py          # split patients (scans go in data/raw)
 python make_slices.py         # 3D scans to 2D slices
 python train.py 15            # train the U-Net (I used a free Kaggle GPU)
@@ -71,6 +82,7 @@ python false_alarm_check.py   # train the false-alarm filter
 python measure.py             # count and measure
 python compare.py             # grew / shrank / unclear
 python tumour_confidence.py   # confidence per tumour
+python shrink_model.py        # small copy of the U-Net for the app
 streamlit run app.py          # dashboard
 ```
 

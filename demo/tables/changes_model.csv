@@ -1,0 +1,5 @@
+patient,from_scan,to_scan,months,our_from_cm3,our_to_cm3,our_change_pct,our_call,new_tumours,gone_tumours,expert_from_cm3,expert_to_cm3,expert_change_pct,expert_call,agree,note
+DEMO01,DEMO01_01,DEMO01_02,2.4,3.254,5.531,70.0,grew,0,1,1.451,2.705,86.4,grew,True,
+DEMO01,DEMO01_02,DEMO01_03,3.6,5.531,10.503,89.9,grew,1,0,2.705,5.323,96.8,grew,True,
+DEMO02,DEMO02_01,DEMO02_02,3.6,10.866,3.659,-66.3,shrank,0,1,5.035,1.02,-79.7,shrank,True,
+DEMO03,DEMO03_01,DEMO03_02,2.4,5.057,5.187,2.6,unclear,2,0,2.268,2.268,0.0,unclear,True,

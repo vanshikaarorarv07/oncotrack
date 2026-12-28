@@ -26,9 +26,7 @@ from report import build_report
 from review import (review_table, close_up_card, confidence_note, removed_tumours, reviewed_volume,
                     reviewed_mask, is_checked)
 
-TEST_FOLDER = "data/slices/test"
-CLEAN_FOLDER = "outputs/final_masks"   # measure.py: cleaned masks without tiny blobs
-RESULTS_FOLDER = "results"
+from paths import DEMO, load_demo, TEST_FOLDER, CLEAN_FOLDER, TABLE_FOLDER, RESULTS_FOLDER
 CLINICAL_FILE = "data/clinical.tsv"
 
 # Outline colours: teal-cyan = expert, orange = OncoTrack.
@@ -55,14 +53,14 @@ OUR_NAME = "OncoTrack" if MODE == "model" else "Slice masks (check)"
 # --- Loading data (cached: read from disk once, then kept in memory) ---
 @st.cache_data
 def load_tables(mode):
-    volumes = pd.read_csv(os.path.join(RESULTS_FOLDER, "volumes_" + mode + ".csv"))
-    tumours = pd.read_csv(os.path.join(RESULTS_FOLDER, "tumours_" + mode + ".csv"))
-    changes = pd.read_csv(os.path.join(RESULTS_FOLDER, "changes_" + mode + ".csv"))
+    volumes = pd.read_csv(os.path.join(TABLE_FOLDER, "volumes_" + mode + ".csv"))
+    tumours = pd.read_csv(os.path.join(TABLE_FOLDER, "tumours_" + mode + ".csv"))
+    changes = pd.read_csv(os.path.join(TABLE_FOLDER, "changes_" + mode + ".csv"))
     summary = pd.read_csv(os.path.join(RESULTS_FOLDER, "volume_summary_" + mode + ".csv"))
     rule = pd.read_csv(os.path.join(RESULTS_FOLDER, "change_rule_" + mode + ".csv"))
     volumes["patient"] = volumes["scan"].str.split("_").str[0]
     # How sure we are that each tumour is real (tumour_confidence.py)
-    confidence_file = os.path.join(RESULTS_FOLDER, "tumour_confidence.csv")
+    confidence_file = os.path.join(TABLE_FOLDER, "tumour_confidence.csv")
     if mode == "model" and os.path.exists(confidence_file):
         tumours = tumours.merge(pd.read_csv(confidence_file), on=["scan", "tumour"], how="left")
     else:
@@ -75,6 +73,9 @@ def load_tables(mode):
 @st.cache_data
 def load_ages():
     # Age at each scan, so the timeline can show months since the first scan
+    if DEMO:
+        table = pd.read_csv(os.path.join(TABLE_FOLDER, "ages.csv"))
+        return table.groupby("patient")["age"].apply(list).to_dict()
     clinical = pd.read_csv(CLINICAL_FILE, sep="\t", encoding="latin-1")
     clinical.columns = [c.strip() for c in clinical.columns]
     columns = ["Age at Imaging (first MRI after diagnosis)", "Age at Imaging (second MRI after diagnosis)",
@@ -92,6 +93,9 @@ def load_ages():
 @st.cache_data
 def load_scan(scan_id, mode):
     # Returns slice numbers, MRI slices, expert masks and our masks, all (slices, 256, 256)
+    if DEMO:
+        scan = load_demo(scan_id)
+        return [int(n) for n in scan["numbers"]], scan["images"], scan["experts"], scan["ours"]
     paths = sorted(glob.glob(os.path.join(TEST_FOLDER, "images", scan_id + "_*.png")))
     numbers = [int(os.path.basename(p).rsplit("_", 1)[1][:-4]) for p in paths]
     images = np.stack([np.array(Image.open(p)) for p in paths])
@@ -128,6 +132,13 @@ volumes, tumours, changes, error_pct, change_threshold, factor = load_tables(MOD
 ages = load_ages()
 
 
+if DEMO:
+    st.info("These patients are **made up**: the brains and tumours were drawn by a program, because real patient "
+            "scans are kept private. The model is the real one. Here \"expert\" means the tumours we drew. "
+            "The volumes come out too big on these simple drawings, because the size correction was learned on real "
+            "scans. The accuracy numbers come from the real study.",
+            title="Online demo", icon=":material/science:")
+
 if MODE == "expert":
     st.warning(
         "The U-Net is still training, so this page shows the expert's own slice masks in place of "
@@ -140,7 +151,8 @@ with st.sidebar:
     st.header("Patient", anchor=False)
     patients = sorted(volumes["patient"].unique())
     patient = st.selectbox("Test patient", patients, key="patient")
-    st.caption("Only test patients are shown: the models never saw them during training.")
+    st.caption("Made-up patients. The models never saw them during training." if DEMO else
+               "Only test patients are shown: the models never saw them during training.")
     st.divider()
     st.caption("Typical volume error: " + str(error_pct) + " %. "
                "A change must be bigger than " + str(change_threshold) +
@@ -149,7 +161,8 @@ with st.sidebar:
     if factor != 1.0:
         st.caption("Volumes are multiplied by " + str(round(factor, 2)) + ", because the model draws "
                    "tumours too small (factor learned on validation patients). The outlines are not changed.")
-    st.caption("Data: UCSD-BMETS-Longitudinal (TCIA), CC BY 4.0.")
+    st.caption("The models learned from UCSD-BMETS-Longitudinal (TCIA), CC BY 4.0." if DEMO else
+               "Data: UCSD-BMETS-Longitudinal (TCIA), CC BY 4.0.")
 
 patient_scans = volumes[volumes["patient"] == patient].sort_values("scan").reset_index(drop=True)
 patient_changes = changes[changes["patient"] == patient]
@@ -187,7 +200,7 @@ masthead(
     films={"labels": [s[-2:] for s in scan_ids],
            "volumes": [round(float(v), 2) for v in patient_scans["our_cm3"]]},
     stats=[
-        {"label": "Scans", "value": n_scans, "cmp": "Test patient, unseen in training"},
+        {"label": "Scans", "value": n_scans, "cmp": "Made-up patient" if DEMO else "Test patient, unseen in training"},
         {"label": "Measurable tumours (≥10 mm)", "value": int(last.get("our_measurable", last["our_count"])),
          "cmp": "Expert " + str(int(last.get("expert_measurable", last["expert_count"]))) + " · plus "
                 + str(int(last["our_count"] - last.get("our_measurable", 0))) + " small spots"},
@@ -419,7 +432,7 @@ def patient_report():
     for c in patient_changes.itertuples():
         model = c.our_call.capitalize() + ("" if pd.isna(c.our_change_pct) else " ({:+.1f}%)".format(c.our_change_pct))
         rows.append([c.from_scan + " to " + c.to_scan[-2:], model, change_after_review(c.from_scan, c.to_scan)[1]])
-    return build_report("Patient " + patient, scans, rows,
+    return build_report(("Made-up patient " if DEMO else "Patient ") + patient, scans, rows,
                         "A change must be bigger than " + str(change_threshold) + "% to count as grew or shrank.",
                         "Typical volume error of the model on test patients: " + str(error_pct) + "%. " + confidence_note())
 

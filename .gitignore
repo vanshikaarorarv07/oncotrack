@@ -27,6 +27,18 @@ models/
 *.pdf
 !docs/tumours_found.png
 
+# The online app: made-up scans (make_demo.py draws them) and the small copies of the models
+!models/
+models/*
+!models/unet_app.keras
+!models/false_alarm_model.pkl
+!models/confidence_model.pkl
+demo/raw/*
+!demo/raw/DEMO02_01-t1c.nii.gz
+!demo/raw/DEMO02_02-t1c.nii.gz
+!demo/raw/DEMO03_01-t1c.nii.gz
+!demo/raw/made_up_ct.nii.gz
+
 # Old experiments, logs and big tables (they stay on my computer)
 logs_v2/
 results_v2_6features/

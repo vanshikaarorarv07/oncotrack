@@ -106,7 +106,8 @@ def settings():
 
 def load_models():
     from tensorflow import keras
-    unet = keras.models.load_model(os.path.join(MODEL_FOLDER, "best_model.keras"), compile=False)
+    # unet_app.keras = best_model.keras without the extra numbers that only training needs (31 MB, not 93)
+    unet = keras.models.load_model(os.path.join(MODEL_FOLDER, "unet_app.keras"), compile=False)
     checker = joblib.load(os.path.join(MODEL_FOLDER, "false_alarm_model.pkl"))
     curve = joblib.load(os.path.join(MODEL_FOLDER, "confidence_model.pkl"))     # tumour_confidence.py
     return unet, checker, curve
@@ -114,7 +115,7 @@ def load_models():
 
 def find_tumours(images, unet, checker, curve, cutoff):
     pictures = images.astype(np.float32) / 255
-    confidence = unet.predict(model_input(pictures, unet.input_shape[-1]), batch_size=8, verbose=0)[..., 0]
+    confidence = unet.predict(model_input(pictures, unet.input_shape[-1]), batch_size=2, verbose=0)[..., 0]     # small batches: less memory
     # Same 0..255 rounding as the saved confidence files
     confidence = np.round(confidence * 255) / 255
     blob_map = label(confidence > cutoff)

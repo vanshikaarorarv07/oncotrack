@@ -18,9 +18,7 @@ from PIL import Image
 from scipy.ndimage import gaussian_filter
 from skimage.measure import marching_cubes, label, regionprops
 
-TEST_FOLDER = "data/slices/test"
-CLEAN_FOLDER = "outputs/final_masks"   # measure.py: cleaned masks without tiny blobs
-RAW_FOLDER = "data/raw"
+from paths import DEMO, load_demo, TEST_FOLDER, CLEAN_FOLDER, RAW_FOLDER      # real scans at home, made-up ones online
 
 BRAIN_COLOUR = "#F0A6CA"    # soft pink, like brain tissue
 OURS_COLOUR = "#FF5A1F"     # OncoTrack: bright orange-red
@@ -30,6 +28,9 @@ HUD = "#5EEAD4"             # the scanner's ring and labels
 
 def load_volume(scan_id, mode):
     # The scan's slices stacked into 3D, plus our and the expert's tumour masks
+    if DEMO:
+        scan = load_demo(scan_id)
+        return scan["images"].astype(np.float32) / 255, scan["experts"], scan["ours"]
     paths = sorted(glob.glob(os.path.join(TEST_FOLDER, "images", scan_id + "_*.png")),
                    key=lambda p: int(p.rsplit("_", 1)[1][:-4]))
     image = np.stack([np.array(Image.open(p)) for p in paths]).astype(np.float32) / 255
@@ -43,6 +44,8 @@ def voxel_mm(scan_id, n_rows=256, n_cols=256):
     # Slices were cut along the 3rd axis of the canonical scan and resized to 256 x 256
     # (make_slices.py), so rows/columns = scan width / 256, and between slices = the scan's own gap.
     # Without this a scan with 0.5 mm slices would look twice as tall as it is.
+    if DEMO:
+        return load_demo(scan_id)["mm"]
     raw = nib.as_closest_canonical(nib.load(os.path.join(RAW_FOLDER, scan_id + "-t1c.nii.gz")))
     sx, sy, sz = raw.shape[:3]
     zx, zy, zz = [float(z) for z in raw.header.get_zooms()[:3]]
