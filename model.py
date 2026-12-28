@@ -4,7 +4,7 @@
 # Right side (going up): grows it back to mark WHERE the tumour is.
 # Skip connections: copy fine detail from the left side straight across to the right.
 #
-# In:  one slice,     shape (256, 256, 1)
+# In:  one slice,     shape (256, 256, 1)   (version 3: 3 slices, shape (256, 256, 3))
 # Out: one map,       shape (256, 256, 1), each pixel 0..1 = "how sure it is tumour"
 
 from tensorflow import keras
@@ -23,8 +23,8 @@ def double_conv(x, filters):
     return x
 
 
-def build_unet(size=256):
-    inputs = keras.Input(shape=(size, size, 1))
+def build_unet(size=256, channels=1):
+    inputs = keras.Input(shape=(size, size, channels))
 
     # --- Left side: going down (keep d1..d4 for the skip connections) ---
     d1 = double_conv(inputs, 32)                        # 256 x 256

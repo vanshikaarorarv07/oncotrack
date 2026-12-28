@@ -15,7 +15,7 @@ import glob
 import tensorflow as tf
 from tensorflow import keras
 
-from dataset import make_dataset, make_balanced_dataset
+from dataset import make_dataset, make_balanced_dataset, CHANNELS
 from model import build_unet
 
 # --- Settings ---
@@ -110,7 +110,8 @@ val_data, n_val = make_dataset(os.path.join(DATA_FOLDER, "val"),
 print("Batches per epoch:", steps_per_epoch, "| Validation slices:", n_val)
 
 # --- Model ---
-model = build_unet()
+model = build_unet(channels=CHANNELS)
+print("Slices the model sees at once:", CHANNELS)
 # clipnorm=1.0: never let one batch push the weights too far (stops sudden jumps)
 model.compile(optimizer=keras.optimizers.Adam(learning_rate=LEARNING_RATE, clipnorm=1.0),
               loss=total_loss,
