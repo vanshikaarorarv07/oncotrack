@@ -1,0 +1,25 @@
+# Libraries OncoTrack needs. Install them all with:
+#   pip install -r requirements.txt
+# We add a new line each time a phase needs a new library.
+
+# Phase 1: open and view scans
+nibabel
+numpy
+matplotlib
+
+# Phase 2: resize slices and save them as pictures
+scikit-image
+pillow
+
+# Phase 3: build and train the U-Net (Keras comes inside TensorFlow)
+tensorflow
+
+# Phase 5: false alarm checker (tables + 3 ML models)
+pandas
+scikit-learn
+xgboost
+joblib
+
+# Phase 8: dashboard
+streamlit
+plotly

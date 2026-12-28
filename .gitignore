@@ -1,0 +1,35 @@
+# Patient scans and anything made from them never go on GitHub
+data/
+*.nii
+*.nii.gz
+
+# Pictures made from patient scans
+outputs/
+
+# Virtual environment (each computer makes its own)
+.venv/
+
+# Trained model weights (too big for GitHub)
+*.pth
+*.pt
+*.keras
+*.h5
+
+# Python cache files
+__pycache__/
+*.pkl
+models/
+
+# Pictures and reports that could show a patient's scan
+*.png
+*.jpg
+*.dcm
+*.pdf
+!docs/tumours_found.png
+
+# Old experiments, logs and big tables (they stay on my computer)
+logs_v2/
+results_v2_6features/
+results*/blobs_*.csv
+results*/false_alarm_log.txt
+.vscode/
