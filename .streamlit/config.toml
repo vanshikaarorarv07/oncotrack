@@ -1,0 +1,40 @@
+# .streamlit/config.toml
+# The look of the dashboard. Streamlit reads this file by itself.
+# Idea: a medical scanner screen (HUD). Very dark blue-black background,
+# glowing cyan lines and text, orange-red for OncoTrack's tumours.
+
+[theme]
+base = "dark"
+primaryColor = "#22D3EE"              # glowing cyan: sliders, toggles, selected items
+backgroundColor = "#03080C"           # near black with a little blue
+secondaryBackgroundColor = "#0A1A22"  # inputs and raised surfaces
+textColor = "#D8F3F7"                 # soft white-cyan
+borderColor = "#12414D"               # dark cyan lines
+linkColor = "#67E8F9"
+
+# Chakra Petch = techy screen headings, IBM Plex Sans = easy reading, JetBrains Mono = numbers
+font = "'IBM Plex Sans':https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+headingFont = "'Chakra Petch':https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600&display=swap"
+codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
+headingFontWeights = [600, 500, 500, 500, 500, 500]
+
+baseRadius = "6px"
+buttonRadius = "4px"
+paddingTop = "1.5rem"
+
+# Status colours: green = shrank, red = grew / new, amber = unclear
+greenColor = "#34D399"
+redColor = "#F87171"
+orangeColor = "#FBBF24"
+blueColor = "#22D3EE"
+
+chartCategoricalColors = ["#22D3EE", "#FB923C", "#34D399", "#F0A6CA"]
+
+dataframeHeaderBackgroundColor = "#0B2530"
+dataframeHeaderTextColor = "#67E8F9"
+
+[theme.sidebar]
+backgroundColor = "#050F15"
+secondaryBackgroundColor = "#0A1A22"
+textColor = "#BCE7EE"
+borderColor = "#12414D"
