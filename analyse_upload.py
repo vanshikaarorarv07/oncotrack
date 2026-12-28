@@ -12,6 +12,7 @@
 # The app says so clearly: this is a model result, NOT a diagnosis.
 
 import gzip
+import hashlib
 import os
 import numpy as np
 import pandas as pd
@@ -25,6 +26,7 @@ RESULTS_FOLDER = "results"
 SLICE_SIZE = 256          # same as make_slices.py
 MIN_BRAIN_PIXELS = 1000   # same as make_slices.py
 MEASURABLE_MM = 10       # RANO-BM: a metastasis is "measurable" from 10 mm across (as in measure.py)
+from paths import ONLINE_FOLDER
 from slice_stack import model_input
 from tumour_confidence import chance_real
 from blob_features import FEATURES, blob_features   # same blob numbers as false_alarm_check.py
@@ -45,7 +47,7 @@ def open_scan(file_bytes, file_name):
     try:
         data = gzip.decompress(file_bytes) if name.endswith(".gz") else file_bytes
         scan = nib.as_closest_canonical(nib.Nifti1Image.from_bytes(data))
-        volume = np.asarray(scan.get_fdata(), dtype=np.float32)
+        volume = scan.get_fdata(dtype=np.float32, caching="unchanged")     # float32: half the memory
         zooms = [float(z) for z in scan.header.get_zooms()[:3]]
     except Exception:
         raise BadScan("This file could not be read as a NIfTI scan. It may be damaged.")
@@ -104,20 +106,35 @@ def settings():
     return cutoff, factor, float(rule["threshold_pct"][0]), min_mm3
 
 
-def load_models():
+def load_unet():
     from tensorflow import keras
     # unet_app.keras = best_model.keras without the extra numbers that only training needs (31 MB, not 93)
-    unet = keras.models.load_model(os.path.join(MODEL_FOLDER, "unet_app.keras"), compile=False)
+    return keras.models.load_model(os.path.join(MODEL_FOLDER, "unet_app.keras"), compile=False)
+
+
+def load_filter():
     checker = joblib.load(os.path.join(MODEL_FOLDER, "false_alarm_model.pkl"))
     curve = joblib.load(os.path.join(MODEL_FOLDER, "confidence_model.pkl"))     # tumour_confidence.py
-    return unet, checker, curve
+    return checker, curve
 
 
-def find_tumours(images, unet, checker, curve, cutoff):
+def saved_confidence(file_bytes):
+    # The U-Net takes minutes on a small server. For our own sample scans its output was saved
+    # earlier (make_online.py). The name is a fingerprint of the file, so only that exact file matches.
+    path = os.path.join(ONLINE_FOLDER, "unet_output", hashlib.md5(file_bytes).hexdigest() + ".npz")
+    if not os.path.exists(path):
+        return None
+    with np.load(path) as file:
+        return file["confidence"].astype(np.float32) / 255
+
+
+def unet_confidence(pictures, unet):
+    confidence = unet.predict(model_input(pictures, unet.input_shape[-1]), batch_size=2, verbose=0)[..., 0]
+    return np.round(confidence * 255) / 255     # same 0..255 rounding as the saved confidence files
+
+
+def find_tumours(images, confidence, checker, curve, cutoff):
     pictures = images.astype(np.float32) / 255
-    confidence = unet.predict(model_input(pictures, unet.input_shape[-1]), batch_size=2, verbose=0)[..., 0]     # small batches: less memory
-    # Same 0..255 rounding as the saved confidence files
-    confidence = np.round(confidence * 255) / 255
     blob_map = label(confidence > cutoff)
     blobs = blob_features(pictures, confidence, blob_map)
     if len(blobs) == 0:
@@ -174,19 +191,23 @@ def measure(mask, numbers, scan, zooms, factor, min_mm3):
     return tumours, total, mm, mask
 
 
-def analyse(file_bytes, file_name, unet, checker, curve):
+def analyse(file_bytes, file_name, get_unet, checker, curve):
     # Everything for one uploaded scan, as plain numbers (so Streamlit can cache it)
     cutoff, factor, _, min_mm3 = settings()
     scan, volume, zooms, warnings = open_scan(file_bytes, file_name)
     images, numbers = make_slices(volume)
-    mask, n_blobs, n_removed, blob_map, chances = find_tumours(images, unet, checker, curve, cutoff)
+    confidence = saved_confidence(file_bytes)
+    saved = confidence is not None
+    if not saved:
+        confidence = unet_confidence(images.astype(np.float32) / 255, get_unet())
+    mask, n_blobs, n_removed, blob_map, chances = find_tumours(images, confidence, checker, curve, cutoff)
     tumours, total, mm, mask = measure(mask, numbers, scan, zooms, factor, min_mm3)
     # Confidence of each tumour = the chance of the blob it came from
     tumour_map = label(mask)
     tumours["confidence"] = [chances[blob_map[tumour_map == t][0]] for t in tumours["tumour"]]
     return {"name": file_name, "images": images, "numbers": numbers, "mask": mask, "tumours": tumours,
             "total_cm3": total, "count": len(tumours), "measurable": int(tumours["measurable"].sum()), "mm": mm, "warnings": warnings,
-            "blobs": n_blobs, "removed": n_removed, "cutoff": cutoff, "factor": factor}
+            "blobs": n_blobs, "removed": n_removed, "cutoff": cutoff, "factor": factor, "saved": saved}
 
 
 # --- Two uploads of the same patient: grew / shrank / unclear, like compare.py ---

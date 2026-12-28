@@ -26,10 +26,10 @@ flowchart LR
 
 ## Data
 
-[UCSD-BMETS-Longitudinal](https://www.cancerimagingarchive.net/) from The Cancer Imaging Archive (CC BY 4.0).
+[UCSD-BMETS-Longitudinal](https://doi.org/10.7937/5ejb-9g94) from The Cancer Imaging Archive (CC BY 4.0).
 I used 45 patients and 152 scans, split **by patient**: 31 train, 7 validation, 7 test.
-All settings were chosen on validation patients. No patient scans or scan pictures are in this repo.
-The `demo/` folder holds **made-up** brains drawn by `make_demo.py`, so the app also works online.
+All settings were chosen on validation patients. The names and faces were already removed by the dataset authors.
+Only 2 of the test patients are in this repo ([`online/`](online/README.md)), so the app also works online.
 
 ## Results on 7 unseen test patients (20 scans, 314 tumours)
 
@@ -63,7 +63,7 @@ The false-alarm filter removes 88.5% of false alarms, but keeps only 42.5% of th
 
 ## Try the app
 
-Uses the made-up patients and the real trained model (Python 3.12).
+Shows 2 of the test patients and uses the real trained model (Python 3.12).
 
 ```bash
 pip install -r requirements.txt
@@ -92,5 +92,13 @@ Train the 3-slice version (`CHANNELS = 3` in `dataset.py`), so the model can tel
 from a small tumour. The code is ready but not trained.
 
 ## Credits
+
+**Dataset:** Correia de Verdier, M., Saluja, R., Gupta, D., Hattangadi-Gluth, J., Beaumont, T., Seibert, T., Dale, A.,
+Farid, N., Gagnon, L., Rudie, J. (2026). *The University of California San Diego Longitudinal Brain Metastases
+Annotated Multimodal MRI Dataset (UCSD-BMETS-Longitudinal)* (version 1) [Dataset]. The Cancer Imaging Archive.
+https://doi.org/10.7937/5ejb-9g94. Licence: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Anyone using these scans must follow the
+[TCIA Data Usage Policy](https://www.cancerimagingarchive.net/data-usage-policies-and-restrictions/)
+and never try to identify a patient.
 
 Line figures use [Hairline](static/HAIRLINE_LICENSE.txt) by Lucas Marques (MIT).

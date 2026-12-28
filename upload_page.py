@@ -11,9 +11,9 @@ import numpy as np
 import streamlit as st
 from skimage.segmentation import find_boundaries
 
-from analyse_upload import BadScan, analyse, load_models, settings, change_call
+from analyse_upload import BadScan, analyse, load_unet, load_filter, settings, change_call
 from brain3d import meshes_from_volume, brain_figure, tumour_meshes
-from paths import DEMO, sample_scans
+from paths import ONLINE, CREDIT, sample_scans
 from report import build_report
 from review import (review_table, close_up_card, confidence_note, removed_tumours, reviewed_volume,
                     reviewed_mask, is_checked)
@@ -34,14 +34,19 @@ class SampleScan:
 
 
 @st.cache_resource(show_spinner="Loading the models...")
-def models():
+def unet():
     # Loaded once for everybody, then kept in memory
-    return load_models()
+    return load_unet()
+
+
+@st.cache_resource(show_spinner=False)
+def filter_models():
+    return load_filter()
 
 
 @st.cache_data(show_spinner=False, max_entries=4)
 def run(file_bytes, file_name):
-    unet, checker, curve = models()
+    checker, curve = filter_models()
     try:
         return analyse(file_bytes, file_name, unet, checker, curve), None
     except BadScan as problem:
@@ -78,7 +83,7 @@ with st.card("Analyse a new MRI scan",
                                  key="upload_2")
     st.caption(":material/lock: The files are never written to disk. They stay in this app's memory until it is closed.")
 
-    if DEMO:
+    if ONLINE:
         st.caption(":material/warning: This is a public website. Do not upload private medical scans.")
     samples = sample_scans()
     sample = st.pills("No scan? Try a sample", list(samples), key="sample",
@@ -87,12 +92,11 @@ with st.card("Analyse a new MRI scan",
 if first is None and second is None and sample:
     files = [SampleScan(path) for path in samples[sample]]
     first, second = files[0], files[1] if len(files) > 1 else None
-    if "eal test" not in sample:
-        st.info("This sample is drawn by a program, not a real patient. The model that analyses it is the real one.",
-                icon=":material/science:")
+    if "CT" not in sample:
+        st.caption("This sample is one of the test patients. " + CREDIT)
 
 if first is None:
-    st.info("Upload a scan or pick a sample to start. Analysing takes about a minute on a laptop.", icon=":material/upload_file:")
+    st.info("Upload a scan or pick a sample to start. A sample takes about a minute. Your own scan can take a few minutes.", icon=":material/upload_file:")
     st.stop()
 
 
@@ -100,7 +104,7 @@ if first is None:
 uploads = [u for u in [first, second] if u is not None]
 results = []
 for number, upload in enumerate(uploads, start=1):
-    with st.spinner("Analysing scan " + str(number) + " (" + upload.name + ")... about a minute"):
+    with st.spinner("Analysing scan " + str(number) + " (" + upload.name + ")... an uploaded scan can take a few minutes"):
         result, problem = run(upload.getvalue(), upload.name)
     if problem:
         st.error("**Scan " + str(number) + " (" + upload.name + ") was not analysed.** " + problem,
@@ -133,6 +137,10 @@ if len(results) == 2:
 else:
     pick = 0
 upload, result = results[pick]
+
+if result["saved"]:
+    st.info("For the samples, the U-Net step was run earlier so you don't have to wait. "
+            "The other steps run now. A scan you upload runs every step live.", icon=":material/bolt:")
 
 for warning in result["warnings"]:
     st.warning(warning, icon=":material/warning:")

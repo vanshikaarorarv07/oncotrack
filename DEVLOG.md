@@ -13,3 +13,8 @@ do not show the real timeline. This log does.
 | 25 Dec | Second training worked (Dice 0.342). Tuned the filter and volume correction. Restyled the dashboard |
 | 26 Dec | Improved model (Dice 0.401). Better filter (9 features), 10 mm measurable rule, scan upload |
 | 28 Dec | Doctor review, confidence per tumour, PDF report, README |
+
+**28 Dec 2026: online version**
+- The online app shows 2 of the 7 test patients (CC BY 4.0, with the full dataset citation).
+- The U-Net output for the sample scans is saved, because the U-Net takes minutes on a small server.
+  Uploaded scans still run every step live.

@@ -1,4 +1,4 @@
-# Patient scans and anything made from them never go on GitHub
+# Patient scans stay off GitHub, except the 2 test patients in online/
 data/
 *.nii
 *.nii.gz
@@ -27,17 +27,13 @@ models/
 *.pdf
 !docs/tumours_found.png
 
-# The online app: made-up scans (make_demo.py draws them) and the small copies of the models
+# The online app: 2 test patients (CC BY 4.0, see online/README.md) and the small copies of the models
 !models/
 models/*
 !models/unet_app.keras
 !models/false_alarm_model.pkl
 !models/confidence_model.pkl
-demo/raw/*
-!demo/raw/DEMO02_01-t1c.nii.gz
-!demo/raw/DEMO02_02-t1c.nii.gz
-!demo/raw/DEMO03_01-t1c.nii.gz
-!demo/raw/made_up_ct.nii.gz
+!online/raw/*.nii.gz
 
 # Old experiments, logs and big tables (they stay on my computer)
 logs_v2/
