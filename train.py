@@ -81,10 +81,23 @@ def dice_loss(masks, predictions):
 bce = keras.losses.BinaryCrossentropy()     # checks every pixel: tumour or not?
 
 
+def tversky_loss(masks, predictions):
+    # Version 2. Dice counts both mistakes the same:
+    #   false alarm = we say tumour, the expert says no
+    #   miss        = the expert says tumour, we say no
+    # Our first model played safe: it drew tumours far too small (volumes ~60% too low).
+    # Tversky makes a MISS cost more (0.7) than a FALSE ALARM (0.3), so the model
+    # dares to draw bigger. Extra false alarms are OK: false_alarm_check.py removes many.
+    overlap = tf.reduce_sum(predictions * masks)
+    false_alarm = tf.reduce_sum(predictions * (1 - masks))
+    miss = tf.reduce_sum((1 - predictions) * masks)
+    return 1 - (overlap + 1) / (overlap + 0.3 * false_alarm + 0.7 * miss + 1)
+
+
 def total_loss(masks, predictions):
-    # BCE looks at each pixel; Dice looks at the overlap of the whole tumour.
-    # Dice helps a lot here, because tumour pixels are very rare.
-    return bce(masks, predictions) + dice_loss(masks, predictions)
+    # BCE looks at each pixel; Tversky looks at the overlap of the whole tumour
+    # (version 1 used dice_loss here).
+    return bce(masks, predictions) + tversky_loss(masks, predictions)
 
 
 # --- Data ---

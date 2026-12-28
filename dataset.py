@@ -6,6 +6,7 @@
 import os
 import glob
 import tensorflow as tf
+from tensorflow import keras
 
 
 def find_slices(split_folder):
@@ -35,6 +36,23 @@ def random_flip(image, mask):
     if tf.random.uniform(()) < 0.5:
         image = tf.image.flip_left_right(image)
         mask = tf.image.flip_left_right(mask)
+    return image, mask
+
+
+# Turns a picture by a small random angle (up to about 18 degrees either way).
+# "nearest" keeps the mask as clean 0s and 1s (no half-grey edge pixels).
+rotate = keras.layers.RandomRotation(0.05, fill_mode="constant", interpolation="nearest")
+
+
+def random_variety(image, mask):
+    # Version 2: more variety, so the model memorises the training slices less
+    # (first run: training Dice 0.90 but validation only 0.58).
+    # 1. Small turn: image and mask glued together as 2 channels, so they turn the same way
+    both = rotate(tf.concat([image, mask], axis=-1), training=True)
+    image, mask = both[..., :1], both[..., 1:]
+    # 2. Scanners differ a little in brightness and contrast
+    image = image * tf.random.uniform((), 0.9, 1.1) + tf.random.uniform((), -0.05, 0.05)
+    image = tf.clip_by_value(image, 0.0, 1.0)
     return image, mask
 
 
@@ -88,7 +106,7 @@ def make_balanced_dataset(split_folder, batch_size=8):
 
     # Take from each belt 50/50
     data = tf.data.Dataset.sample_from_datasets([tumour, empty], weights=[0.5, 0.5])
-    data = data.map(load_pair).map(random_flip)
+    data = data.map(load_pair).map(random_flip).map(random_variety)
     data = data.batch(batch_size).prefetch(tf.data.AUTOTUNE)
 
     # The belt never ends, so we say how many batches make one epoch:
