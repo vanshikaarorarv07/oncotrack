@@ -20,7 +20,11 @@ from PIL import Image
 from skimage.segmentation import find_boundaries
 
 from ui import masthead
-from brain3d import brain_meshes, brain_figure
+from analyse_upload import change_call
+from brain3d import brain_meshes, brain_figure, tumour_meshes, voxel_mm
+from report import build_report
+from review import (review_table, close_up_card, confidence_note, removed_tumours, reviewed_volume,
+                    reviewed_mask, is_checked)
 
 TEST_FOLDER = "data/slices/test"
 CLEAN_FOLDER = "outputs/final_masks"   # measure.py: cleaned masks without tiny blobs
@@ -57,6 +61,12 @@ def load_tables(mode):
     summary = pd.read_csv(os.path.join(RESULTS_FOLDER, "volume_summary_" + mode + ".csv"))
     rule = pd.read_csv(os.path.join(RESULTS_FOLDER, "change_rule_" + mode + ".csv"))
     volumes["patient"] = volumes["scan"].str.split("_").str[0]
+    # How sure we are that each tumour is real (tumour_confidence.py)
+    confidence_file = os.path.join(RESULTS_FOLDER, "tumour_confidence.csv")
+    if mode == "model" and os.path.exists(confidence_file):
+        tumours = tumours.merge(pd.read_csv(confidence_file), on=["scan", "tumour"], how="left")
+    else:
+        tumours["confidence"] = float("nan")
     factor = float(summary["correction_factor"][0]) if "correction_factor" in summary else 1.0
     return (volumes, tumours, changes, float(summary["typical_error_pct"][0]),
             float(rule["threshold_pct"][0]), factor)
@@ -97,6 +107,11 @@ def load_scan(scan_id, mode):
 def load_brain(scan_id, mode):
     # 3D meshes of the brain and tumours for one scan (brain3d.py), made once and kept
     return brain_meshes(scan_id, mode)
+
+
+@st.cache_data(show_spinner=False, max_entries=20)
+def load_reviewed_brain(scan_id, mode, removed):
+    return tumour_meshes(load_brain(scan_id, mode), load_scan(scan_id, mode)[3], voxel_mm(scan_id), removed)
 
 
 def outlined_picture(image, expert, ours, show_expert, show_ours):
@@ -184,49 +199,64 @@ masthead(
 )
 
 
-# --- 3D brain (brain3d.py) + tumour list ---
-brain_col, side_col = st.columns([3, 2])
+# --- What is left after the doctor's review (review.py) ---
+def scan_table(scan_id):
+    return tumours[tumours["scan"] == scan_id].sort_values("volume_cm3", ascending=False)
 
-with brain_col.card("3D brain", caption="Built from this patient's own MRI. Drag to turn, scroll to zoom",
-                    key="anim-brain"):
+
+def after_review(scan_id):
+    model_cm3 = patient_scans.set_index("scan").loc[scan_id, "our_cm3"]
+    return reviewed_volume(model_cm3, scan_table(scan_id), removed_tumours(scan_id))
+
+
+def change_after_review(scan_a, scan_b):
+    # Grew / shrank / unclear again, with the volumes after review (same rule as compare.py)
+    call, change = change_call(after_review(scan_a), after_review(scan_b), change_threshold)
+    return call, call.capitalize() + ("" if np.isnan(change) else " ({:+.1f}%)".format(change))
+
+
+# --- 3D brain (brain3d.py) + doctor review ---
+# The review list runs before the 3D picture, so a tick changes the picture straight away
+brain_col, side_col = st.columns([1, 1])
+brain_card = brain_col.card("3D brain", caption="Built from this patient's own MRI. Drag to turn, scroll to zoom",
+                            key="anim-brain")
+with brain_card:
     with st.container(horizontal=True, vertical_alignment="center"):
         brain_scan = st.segmented_control("Scan", scan_ids, default=scan_ids[-1], required=True,
                                           format_func=lambda s: "Scan " + s[-2:], key="brain_scan_" + patient,
                                           label_visibility="collapsed")
         brain_expert = st.toggle("Expert tumours", value=True, key="brain_expert")
-    meshes = load_brain(brain_scan, MODE)
-    tumour_volumes = tumours[tumours["scan"] == brain_scan].set_index("tumour")["volume_cm3"].to_dict()
-    st.plotly_chart(brain_figure(meshes, tumour_volumes, brain_expert, OUR_NAME), key="brain3d",
-                    config={"displaylogo": False},
-                    alt="3D model of the brain of " + brain_scan + " with tumours in orange")
 
-with side_col.card("Tumours on this scan", caption=OUR_NAME + ": size and location of each tumour",
+with side_col.card("Doctor review", caption="Untick every spot that is not a tumour. Everything updates straight away",
                    key="anim-brainside"):
-    scan_tumours = tumours[tumours["scan"] == brain_scan].sort_values("volume_cm3", ascending=False)
+    scan_tumours = scan_table(brain_scan)
     if len(scan_tumours) == 0:
         st.info("No tumour found on this scan.")
+        removed = set()
     else:
-        scan_tumours = scan_tumours.assign(kind=np.where(scan_tumours["measurable"], "Measurable", "Small spot"))
-        st.dataframe(
-            scan_tumours[["tumour", "volume_cm3", "diameter_mm", "kind", "location", "slice"]],
-            hide_index=True, key="tumour_table",
-            column_config={
-                "tumour": st.column_config.NumberColumn("Tumour", format="T%d"),
-                "volume_cm3": st.column_config.ProgressColumn(
-                    "Volume (cm³)", format="%.3f", min_value=0.0,
-                    max_value=float(scan_tumours["volume_cm3"].max())),
-                "diameter_mm": st.column_config.NumberColumn("Width (mm)", format="%.1f"),
-                "kind": "Type",
-                "location": "Location",
-                "slice": st.column_config.NumberColumn("Slice", format="%d"),
-            },
-            alt="List of tumours on " + brain_scan + " with volume and location")
-    st.markdown(":orange[**Orange**]: " + OUR_NAME + " tumours  \n"
-                ":blue[**Cyan**]: the expert's tumours  \n"
-                ":violet[**Pink**]: outer surface of the brain (see-through)")
-    st.caption("Measurable = at least 10 mm across (RANO-BM, the rule doctors use for brain metastases). "
-               "Small spots are often false alarms of the model: check them on the slices. "
-               "T-numbers match the labels in the 3D view. Location is rough.")
+        removed = review_table(scan_tumours, brain_scan)
+    left_over = scan_tumours[~scan_tumours["tumour"].isin(removed)]
+    model_cm3 = patient_scans.set_index("scan").loc[brain_scan, "our_cm3"]
+    with st.container(horizontal=True):
+        st.metric("Model found", len(scan_tumours), border=True)
+        st.metric("After review", len(left_over), border=True)
+        st.metric("Volume after review", "{:.2f} cm³".format(after_review(brain_scan)), border=True,
+                  help="The model measured {:.2f} cm³".format(model_cm3))
+    st.caption(confidence_note() + " T-numbers match the 3D view. Location is rough. "
+               "Your ticks are forgotten when the page is closed, and never change the model's accuracy results.")
+
+with brain_card:
+    meshes = load_brain(brain_scan, MODE)
+    if removed:
+        meshes = load_reviewed_brain(brain_scan, MODE, tuple(sorted(removed)))
+    st.plotly_chart(brain_figure(meshes, left_over.set_index("tumour")["volume_cm3"].to_dict(), brain_expert, OUR_NAME),
+                    key="brain3d", config={"displaylogo": False},
+                    alt="3D model of the brain of " + brain_scan + " with tumours in orange")
+
+with st.card("Look at one tumour", caption="Compare a spot with its surroundings before you keep or remove it",
+             key="anim-closeup"):
+    look_numbers, look_images, _, look_mask = load_scan(brain_scan, MODE)
+    close_up_card(look_images, look_mask, look_numbers, scan_tumours, brain_scan)
 
 
 # --- Timeline (Plotly) + changes table ---
@@ -252,6 +282,11 @@ with left.card("Tumour volume over time",
         text=["scan " + l for l in labels],
         hovertemplate="%{text}: %{y:.2f} cm³<extra>" + OUR_NAME + "</extra>",
         error_y=dict(type="percent", value=error_pct, visible=True, color="rgba(251,146,60,0.45)", thickness=1.2, width=4)))
+    if any(removed_tumours(s) for s in scan_ids):
+        figure.add_trace(go.Scatter(
+            x=months, y=[after_review(s) for s in scan_ids], name="After review", mode="lines+markers",
+            line=dict(color="#A78BFA", width=2), marker=dict(symbol="diamond", size=8),
+            hovertemplate="After review: %{y:.2f} cm³<extra></extra>"))
     # Scanner-screen chart: faint cyan grid, cyan mono numbers
     axis = dict(gridcolor="rgba(34,211,238,0.10)", zeroline=False, linecolor="rgba(34,211,238,0.35)", ticks="",
                 tickfont=dict(family="JetBrains Mono, monospace", size=12, color="#67E8F9"),
@@ -284,10 +319,15 @@ with right.card("Changes between scans",
             "Gone": patient_changes["gone_tumours"],
             "Expert call": patient_changes["expert_call"].str.capitalize(),
         })
+        call_columns = ["Our call", "Expert call"]
+        if any(removed_tumours(s) for s in scan_ids):
+            table.insert(3, "Reviewed", [change_after_review(a, b)[0].capitalize() for a, b in
+                                             zip(patient_changes["from_scan"], patient_changes["to_scan"])])
+            call_columns.append("Reviewed")
         # Colour the calls: red = worse, green = better, orange = can't tell
         def call_colour(value):
-            return "color: " + TONES[CALL_COLOURS.get(str(value).lower(), "gray")] + "; font-weight: 500"
-        table = table.style.map(call_colour, subset=["Our call", "Expert call"]).format(
+            return "color: " + TONES[CALL_COLOURS.get(str(value).split(" ")[0].lower(), "gray")] + "; font-weight: 500"
+        table = table.style.map(call_colour, subset=call_columns).format(
             {"Months": "{:.1f}", "Change %": "{:+.1f}"}, na_rep="-")
         st.dataframe(table, hide_index=True, key="changes_table",
                      alt="Change calls between each pair of scans for " + patient)
@@ -305,6 +345,7 @@ with viewer.card("Slice viewer",
     scan_id = st.segmented_control("Scan", scan_ids, default=scan_ids[-1], required=True,
                                    format_func=lambda s: "Scan " + s[-2:], key="viewer_scan_" + patient)
     numbers, images, experts, ours = load_scan(scan_id, MODE)
+    ours = reviewed_mask(ours, removed_tumours(scan_id))
     # Start at the slice with the most tumour, so there is something to see
     best = int(np.argmax(experts.sum(axis=(1, 2)) + ours.sum(axis=(1, 2))))
     k = st.slider("Slice", 0, len(numbers) - 1, best, key="viewer_slice_" + scan_id,
@@ -344,9 +385,10 @@ with pair_col:
                 numbers_s, images_s, experts_s, ours_s = scan
                 i = numbers_s.index(number)
                 name = pair[0] if scan is before else pair[1]
-                row = patient_scans[patient_scans["scan"] == name].iloc[0]
+                ours_s = reviewed_mask(ours_s, removed_tumours(name))
+                total_text = " cm³ after review" if removed_tumours(name) else " cm³ in total"
                 column.image(outlined_picture(images_s[i], experts_s[i], ours_s[i], show_expert, show_ours),
-                             caption=name + ": " + str(round(row["our_cm3"], 2)) + " cm³ in total",
+                             caption=name + ": " + str(round(after_review(name), 2)) + total_text,
                              width="stretch", alt="Slice " + str(number) + " of " + name + " with tumour outlines")
             change = patient_changes[patient_changes["from_scan"] == pair[0]]
             if len(change) > 0:
@@ -354,7 +396,37 @@ with pair_col:
                 label = c["our_call"].capitalize()
                 if not pd.isna(c["our_change_pct"]):
                     label = label + " ({:+.1f}%)".format(c["our_change_pct"])
+                call, new_gone = c["our_call"], "New tumours: " + str(c["new_tumours"]) + " | gone: " + str(c["gone_tumours"])
+                if removed_tumours(pair[0]) or removed_tumours(pair[1]):
+                    call, label = change_after_review(pair[0], pair[1])
+                    new_gone = "After doctor review. The model alone said: " + c["our_call"]
                 with st.container(horizontal=True, vertical_alignment="center"):
                     # Coloured badge: red = worse, green = better, orange = can't tell
-                    st.badge(label, color=CALL_COLOURS.get(c["our_call"], "gray"))
-                    st.caption("New tumours: " + str(c["new_tumours"]) + " | gone: " + str(c["gone_tumours"]))
+                    st.badge(label, color=CALL_COLOURS.get(call, "gray"))
+                    st.caption(new_gone)
+
+
+# --- PDF report (report.py): made only when the button is clicked ---
+def patient_report():
+    scans = []
+    for s in scan_ids:
+        numbers_r, images_r, _, mask_r = load_scan(s, MODE)
+        scans.append({"name": s, "images": images_r, "mask": mask_r, "numbers": numbers_r,
+                      "tumours": scan_table(s), "removed": removed_tumours(s), "checked": is_checked(s),
+                      "model_cm3": float(patient_scans.set_index("scan").loc[s, "our_cm3"]),
+                      "reviewed_cm3": after_review(s)})
+    rows = []
+    for c in patient_changes.itertuples():
+        model = c.our_call.capitalize() + ("" if pd.isna(c.our_change_pct) else " ({:+.1f}%)".format(c.our_change_pct))
+        rows.append([c.from_scan + " to " + c.to_scan[-2:], model, change_after_review(c.from_scan, c.to_scan)[1]])
+    return build_report("Patient " + patient, scans, rows,
+                        "A change must be bigger than " + str(change_threshold) + "% to count as grew or shrank.",
+                        "Typical volume error of the model on test patients: " + str(error_pct) + "%. " + confidence_note())
+
+
+with st.card("PDF report", caption="All scans of this patient, with the model's result and your review", key="anim-report"):
+    not_checked = [s[-2:] for s in scan_ids if not is_checked(s)]
+    if not_checked:
+        st.caption("Not checked yet: scan " + ", ".join(not_checked) + ". The report will say so.")
+    st.download_button("Download report", patient_report, file_name=patient + "_report.pdf", mime="application/pdf",
+                       icon=":material/picture_as_pdf:", key="report_" + patient, type="primary")

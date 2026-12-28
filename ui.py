@@ -96,7 +96,7 @@ PAGE_CSS = """
 @keyframes sweep { from { transform: translateY(20px); opacity: 0; } 10% { opacity: 1; } 90% { opacity: 1; } to { transform: translateY(560px); opacity: 0; } }
 
 /* MRI pictures on a black screen with a cyan edge */
-.st-key-anim-viewer img, .st-key-anim-pair img {
+.st-key-anim-viewer img, .st-key-anim-pair img, .st-key-anim-closeup img {
   background: #000;
   border-radius: 4px;
   border: 1px solid rgba(34, 211, 238, 0.35);

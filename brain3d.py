@@ -86,6 +86,15 @@ def meshes_from_volume(image, ours, mm, expert=None):
             "size_mm": tuple(np.array(image.shape) * mm)}
 
 
+def tumour_meshes(meshes, ours, mm, removed):
+    # Same brain, but without the tumours the doctor removed (T-numbers stay the same)
+    blob_map = label(ours)
+    kept = (blob_map > 0) & ~np.isin(blob_map, list(removed))
+    mesh = surface(gaussian_filter(kept.astype(np.float32), 0.8), 0.4) if kept.any() else None
+    return {**meshes, "ours": None if mesh is None else (mesh[0] * mm, mesh[1]),
+            "centres": [(n, c) for n, c in meshes["centres"] if n not in removed]}
+
+
 def _mesh(m, colour, opacity, name, lighting, hover):
     # verts are (slice, row, column); we show slice as height (z)
     v, f = m

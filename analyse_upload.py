@@ -11,8 +11,8 @@
 # There is no expert mask for an uploaded scan, so nothing here can be checked.
 # The app says so clearly: this is a model result, NOT a diagnosis.
 
+import gzip
 import os
-import tempfile
 import numpy as np
 import pandas as pd
 import nibabel as nib
@@ -26,6 +26,7 @@ SLICE_SIZE = 256          # same as make_slices.py
 MIN_BRAIN_PIXELS = 1000   # same as make_slices.py
 MEASURABLE_MM = 10       # RANO-BM: a metastasis is "measurable" from 10 mm across (as in measure.py)
 from slice_stack import model_input
+from tumour_confidence import chance_real
 from blob_features import FEATURES, blob_features   # same blob numbers as false_alarm_check.py
 
 
@@ -40,19 +41,14 @@ def open_scan(file_bytes, file_name):
     if not (name.endswith(".nii") or name.endswith(".nii.gz")):
         raise BadScan("Please upload a NIfTI file (.nii or .nii.gz). Pictures (PNG/JPG) and DICOM folders "
                       "are not supported.")
-    # nibabel needs a real file, so write the upload to a temporary one
-    suffix = ".nii.gz" if name.endswith(".gz") else ".nii"
-    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-        tmp.write(file_bytes)
-        tmp_path = tmp.name
+    # Read it straight from memory: the scan is never written to disk
     try:
-        scan = nib.as_closest_canonical(nib.load(tmp_path))
+        data = gzip.decompress(file_bytes) if name.endswith(".gz") else file_bytes
+        scan = nib.as_closest_canonical(nib.Nifti1Image.from_bytes(data))
         volume = np.asarray(scan.get_fdata(), dtype=np.float32)
         zooms = [float(z) for z in scan.header.get_zooms()[:3]]
     except Exception:
         raise BadScan("This file could not be read as a NIfTI scan. It may be damaged.")
-    finally:
-        os.remove(tmp_path)
 
     warnings = []
     if volume.ndim == 4 and volume.shape[3] == 1:
@@ -112,10 +108,11 @@ def load_models():
     from tensorflow import keras
     unet = keras.models.load_model(os.path.join(MODEL_FOLDER, "best_model.keras"), compile=False)
     checker = joblib.load(os.path.join(MODEL_FOLDER, "false_alarm_model.pkl"))
-    return unet, checker
+    curve = joblib.load(os.path.join(MODEL_FOLDER, "confidence_model.pkl"))     # tumour_confidence.py
+    return unet, checker, curve
 
 
-def find_tumours(images, unet, checker, cutoff):
+def find_tumours(images, unet, checker, curve, cutoff):
     pictures = images.astype(np.float32) / 255
     confidence = unet.predict(model_input(pictures, unet.input_shape[-1]), batch_size=8, verbose=0)[..., 0]
     # Same 0..255 rounding as the saved confidence files
@@ -123,10 +120,11 @@ def find_tumours(images, unet, checker, cutoff):
     blob_map = label(confidence > cutoff)
     blobs = blob_features(pictures, confidence, blob_map)
     if len(blobs) == 0:
-        return np.zeros_like(blob_map, dtype=bool), 0, 0
+        return np.zeros_like(blob_map, dtype=bool), 0, 0, blob_map, {}
     keep = checker.predict(blobs[FEATURES].values)
     kept = blobs["blob"].values[keep == 1]
-    return np.isin(blob_map, kept), len(blobs), int((keep == 0).sum())
+    chances = dict(zip(blobs["blob"], chance_real(blobs, checker, curve)))
+    return np.isin(blob_map, kept), len(blobs), int((keep == 0).sum()), blob_map, chances
 
 
 # --- Step 5: measure, like measure.py ---
@@ -175,13 +173,16 @@ def measure(mask, numbers, scan, zooms, factor, min_mm3):
     return tumours, total, mm, mask
 
 
-def analyse(file_bytes, file_name, unet, checker):
+def analyse(file_bytes, file_name, unet, checker, curve):
     # Everything for one uploaded scan, as plain numbers (so Streamlit can cache it)
     cutoff, factor, _, min_mm3 = settings()
     scan, volume, zooms, warnings = open_scan(file_bytes, file_name)
     images, numbers = make_slices(volume)
-    mask, n_blobs, n_removed = find_tumours(images, unet, checker, cutoff)
+    mask, n_blobs, n_removed, blob_map, chances = find_tumours(images, unet, checker, curve, cutoff)
     tumours, total, mm, mask = measure(mask, numbers, scan, zooms, factor, min_mm3)
+    # Confidence of each tumour = the chance of the blob it came from
+    tumour_map = label(mask)
+    tumours["confidence"] = [chances[blob_map[tumour_map == t][0]] for t in tumours["tumour"]]
     return {"name": file_name, "images": images, "numbers": numbers, "mask": mask, "tumours": tumours,
             "total_cm3": total, "count": len(tumours), "measurable": int(tumours["measurable"].sum()), "mm": mm, "warnings": warnings,
             "blobs": n_blobs, "removed": n_removed, "cutoff": cutoff, "factor": factor}

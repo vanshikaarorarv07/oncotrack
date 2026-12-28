@@ -2,15 +2,19 @@
 # Phase 8 (extra): upload a new brain MRI and run OncoTrack on it (app.py opens this page).
 #
 # The work is done in analyse_upload.py, with the same models and settings as the study.
-# The uploaded file is only kept in memory while the page is open: it is never saved to disk.
+# The uploaded file is kept in the app's memory and never written to disk.
 # There is no expert mask for an uploaded scan, so the result cannot be checked here.
 
+import hashlib
 import numpy as np
 import streamlit as st
 from skimage.segmentation import find_boundaries
 
 from analyse_upload import BadScan, analyse, load_models, settings, change_call
-from brain3d import meshes_from_volume, brain_figure
+from brain3d import meshes_from_volume, brain_figure, tumour_meshes
+from report import build_report
+from review import (review_table, close_up_card, confidence_note, removed_tumours, reviewed_volume,
+                    reviewed_mask, is_checked)
 
 OURS_RGB = [251, 146, 60]
 CALL_COLOURS = {"grew": "red", "new": "red", "shrank": "green", "gone": "green",
@@ -25,9 +29,9 @@ def models():
 
 @st.cache_data(show_spinner=False, max_entries=4)
 def run(file_bytes, file_name):
-    unet, checker = models()
+    unet, checker, curve = models()
     try:
-        return analyse(file_bytes, file_name, unet, checker), None
+        return analyse(file_bytes, file_name, unet, checker, curve), None
     except BadScan as problem:
         return None, str(problem)
 
@@ -60,7 +64,7 @@ with st.card("Analyse a new MRI scan",
     first = left.file_uploader("Scan 1 (the earlier scan, or the only one)", type=["nii", "gz"], key="upload_1")
     second = right.file_uploader("Scan 2 (optional: a later scan of the SAME patient)", type=["nii", "gz"],
                                  key="upload_2")
-    st.caption(":material/lock: The files stay in memory only while this page is open. Nothing is saved.")
+    st.caption(":material/lock: The files are never written to disk. They stay in this app's memory until it is closed.")
 
 if first is None:
     st.info("Upload a scan to start. Analysing takes about a minute on a laptop.", icon=":material/upload_file:")
@@ -80,20 +84,20 @@ for number, upload in enumerate(uploads, start=1):
     results.append((upload, result))
 
 
-# --- Change between the two scans (like compare.py) ---
-if len(results) == 2:
-    _, _, threshold, _ = settings()
-    a, b = results[0][1], results[1][1]
-    call, change = change_call(a["total_cm3"], b["total_cm3"], threshold)
-    with st.card("Change between the two scans", key="anim-timeline"):
-        with st.container(horizontal=True, vertical_alignment="center"):
-            label = call.capitalize() + ("" if np.isnan(change) else " ({:+.1f}%)".format(change))
-            st.badge(label, color=CALL_COLOURS[call])
-            st.caption("{:.2f} cm³ → {:.2f} cm³ in total. A change must be bigger than {}% to count as grew or "
-                       "shrank (our typical mistake on a change, measured on validation patients), otherwise "
-                       "it is unclear.".format(a["total_cm3"], b["total_cm3"], threshold))
-        st.caption(":material/info: OncoTrack cannot check that both scans are of the same patient. "
-                   "Make sure they are.")
+# --- What is left after the doctor's review (review.py) ---
+_, _, threshold, _ = settings()
+# One review per file: the key is a fingerprint of the file, so another scan never gets these ticks
+keys = [hashlib.md5(u.getvalue()).hexdigest()[:10] + "_" + str(i) for i, (u, _) in enumerate(results)]
+
+
+def volume_left(i):
+    r = results[i][1]
+    return reviewed_volume(r["total_cm3"], r["tumours"], removed_tumours(keys[i]))
+
+
+def change_text(before_cm3, after_cm3):
+    call, change = change_call(before_cm3, after_cm3, threshold)
+    return call, call.capitalize() + ("" if np.isnan(change) else " ({:+.1f}%)".format(change))
 
 
 # --- One scan at a time: numbers, 3D brain, tumour list, slice viewer ---
@@ -108,50 +112,84 @@ upload, result = results[pick]
 for warning in result["warnings"]:
     st.warning(warning, icon=":material/warning:")
 
-with st.container(horizontal=True):
-    st.metric("Measurable tumours (≥10 mm)", result["measurable"], border=True,
-              help="RANO-BM: doctors count brain metastases from 10 mm across")
-    st.metric("Small spots", result["count"] - result["measurable"], border=True,
-              help="Below 10 mm. Often false alarms of the model: check them on the slices")
-    st.metric("Total tumour volume", "{:.2f} cm³".format(result["total_cm3"]), border=True)
-    st.metric("Brain slices analysed", len(result["numbers"]), border=True)
-    st.metric("False alarms removed", str(result["removed"]) + " of " + str(result["blobs"]), border=True,
-              help="Blobs the U-Net drew that the false alarm checker threw away")
-
-brain_col, side_col = st.columns([3, 2])
-with brain_col.card("3D brain", caption="Built from the uploaded MRI. Drag to turn, scroll to zoom",
-                    key="anim-brainside"):
-    meshes = brain(upload.getvalue(), upload.name)
-    volumes = result["tumours"].set_index("tumour")["volume_cm3"].to_dict()
-    st.plotly_chart(brain_figure(meshes, volumes, show_expert=False), key="upload_brain",
-                    config={"displaylogo": False}, alt="3D model of the uploaded brain with tumours in orange")
-
-with side_col.card("Tumours on this scan", caption="Size and location of each tumour", key="anim-changes"):
+brain_col, side_col = st.columns([1, 1])
+with side_col.card("Doctor review", caption="Untick every spot that is not a tumour. Everything updates straight away",
+                   key="anim-changes"):
     tumours = result["tumours"].sort_values("volume_cm3", ascending=False)
     if len(tumours) == 0:
         st.info("No tumour found on this scan.")
+        removed = set()
     else:
-        tumours = tumours.assign(kind=np.where(tumours["measurable"], "Measurable", "Small spot"))
-        tumours = tumours[["tumour", "volume_cm3", "diameter_mm", "kind", "location", "slice"]]
-        st.dataframe(tumours, hide_index=True, key="upload_tumours", column_config={
-            "tumour": st.column_config.NumberColumn("Tumour", format="T%d"),
-            "volume_cm3": st.column_config.ProgressColumn("Volume (cm³)", format="%.3f", min_value=0.0,
-                                                          max_value=float(tumours["volume_cm3"].max())),
-            "diameter_mm": st.column_config.NumberColumn("Width (mm)", format="%.1f"),
-            "kind": "Type",
-            "location": "Location",
-            "slice": st.column_config.NumberColumn("Slice", format="%d")})
-        st.download_button("Download this table (CSV)", tumours.to_csv(index=False),
-                           file_name=upload.name.split(".")[0] + "_tumours.csv", mime="text/csv",
-                           icon=":material/download:", key="upload_download")
-    st.caption("Volumes are multiplied by {:.2f}, the correction learned on validation patients. "
-               "Location is rough.".format(result["factor"]))
+        removed = review_table(tumours, keys[pick])
+    left_over = tumours[~tumours["tumour"].isin(removed)]
+    with st.container(horizontal=True):
+        st.metric("Model found", len(tumours), border=True,
+                  help="The false alarm checker already removed {} of {} spots".format(result["removed"], result["blobs"]))
+        st.metric("After review", len(left_over), border=True,
+                  help="{} of them are measurable (at least 10 mm across)".format(int(left_over["measurable"].sum())))
+        st.metric("Volume after review", "{:.2f} cm³".format(volume_left(pick)), border=True,
+                  help="The model measured {:.2f} cm³".format(result["total_cm3"]))
+    st.caption(confidence_note() + " Volumes are multiplied by {:.2f}, the correction learned on validation "
+               "patients. Location is rough.".format(result["factor"]))
 
-with st.card("Slice viewer", caption="Orange = OncoTrack outline", key="anim-viewer"):
-    images, mask, numbers = result["images"], result["mask"], result["numbers"]
-    best = int(np.argmax(mask.sum(axis=(1, 2)))) if mask.any() else len(numbers) // 2
-    k = st.slider("Slice", 0, len(numbers) - 1, best, key="upload_slice_" + str(pick) + upload.name)
+with brain_col.card("3D brain", caption="Built from the uploaded MRI. Drag to turn, scroll to zoom",
+                    key="anim-brainside"):
+    meshes = brain(upload.getvalue(), upload.name)
+    if removed:
+        meshes = tumour_meshes(meshes, result["mask"], result["mm"], removed)
+    st.plotly_chart(brain_figure(meshes, left_over.set_index("tumour")["volume_cm3"].to_dict(), show_expert=False),
+                    key="upload_brain", config={"displaylogo": False},
+                    alt="3D model of the uploaded brain with tumours in orange")
+
+with st.card("Look at one tumour", caption="Compare a spot with its surroundings before you keep or remove it",
+             key="anim-closeup"):
+    close_up_card(result["images"], result["mask"], result["numbers"], tumours, keys[pick])
+
+
+# --- Change between the two scans (like compare.py) ---
+if len(results) == 2:
+    call, label = change_text(volume_left(0), volume_left(1))
+    model_label = change_text(results[0][1]["total_cm3"], results[1][1]["total_cm3"])[1]
+    with st.card("Change between the two scans", key="anim-timeline"):
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.badge(label, color=CALL_COLOURS[call])
+            st.caption("{:.2f} cm³ → {:.2f} cm³ in total. A change must be bigger than {}% to count as grew or "
+                       "shrank (our typical mistake on a change, measured on validation patients), otherwise "
+                       "it is unclear.".format(volume_left(0), volume_left(1), threshold))
+        if removed_tumours(keys[0]) or removed_tumours(keys[1]):
+            st.caption("After doctor review. The model alone said: " + model_label)
+        st.caption(":material/info: OncoTrack cannot check that both scans are of the same patient. "
+                   "Make sure they are.")
+
+
+with st.card("Slice viewer", caption="Orange = OncoTrack outline, after your review", key="anim-viewer"):
+    images, numbers = result["images"], result["numbers"]
+    mask = reviewed_mask(result["mask"], removed)
+    best = int(np.argmax(result["mask"].sum(axis=(1, 2)))) if result["mask"].any() else len(numbers) // 2
+    k = st.slider("Slice", 0, len(numbers) - 1, best, key="upload_slice_" + keys[pick])
     show = st.toggle("OncoTrack outline", value=True, key="upload_outline")
     picture = outlined(images[k], mask[k]) if show else images[k]
     st.image(picture, caption=upload.name + ", slice " + str(numbers[k]), width=520,
              alt="Slice " + str(numbers[k]) + " of the uploaded scan with tumour outlines")
+
+
+# --- PDF report (report.py): made only when the button is clicked ---
+def upload_report():
+    scans = [{"name": u.name[:40], "images": r["images"], "mask": r["mask"], "numbers": r["numbers"],
+              "tumours": r["tumours"], "removed": removed_tumours(keys[i]), "checked": is_checked(keys[i]),
+              "model_cm3": r["total_cm3"], "reviewed_cm3": volume_left(i)} for i, (u, r) in enumerate(results)]
+    rows = []
+    if len(results) == 2:
+        rows = [["Scan 1 to scan 2",
+                 change_text(results[0][1]["total_cm3"], results[1][1]["total_cm3"])[1],
+                 change_text(volume_left(0), volume_left(1))[1]]]
+    return build_report("Uploaded scan" + ("s" if len(results) == 2 else ""), scans, rows,
+                        "A change must be bigger than {}% to count as grew or shrank.".format(threshold),
+                        confidence_note())
+
+
+with st.card("PDF report", caption="The model's result and your review", key="anim-report"):
+    if not all(is_checked(k) for k in keys):
+        st.caption("Not every scan is checked yet. The report will say so.")
+    st.download_button("Download report", upload_report, file_name="oncotrack_report.pdf", mime="application/pdf",
+                       icon=":material/picture_as_pdf:", key="upload_report", type="primary")
